@@ -211,6 +211,7 @@ public class AntiSamyDOMScanner extends AbstractAntiSamyScanner {
 
         parser.setFeature("http://cyberneko.org/html/features/scanner/style/strip-cdata-delims", false);
         parser.setFeature("http://cyberneko.org/html/features/scanner/cdata-sections", true);
+        parser.setFeature("http://cyberneko.org/html/features/parse-noscript-content", false);
 
         try {
             parser.setFeature("http://cyberneko.org/html/features/enforce-strict-attribute-names", true);
@@ -721,7 +722,9 @@ public class AntiSamyDOMScanner extends AbstractAntiSamyScanner {
     }
 
     private void processCommentNode(Node node) {
-        if (!policy.isPreserveComments()) {
+        if (!policy.isPreserveComments() || isInsideRawTextTag(node)) {
+            // Comments inside raw text elements are removed even when preserving
+            // comments, as browsers would re-parse their content (mutation XSS).
             node.getParentNode().removeChild(node);
         } else {
             String value = ((Comment) node).getData();
@@ -731,6 +734,16 @@ public class AntiSamyDOMScanner extends AbstractAntiSamyScanner {
                 ((Comment) node).setData(conditionalDirectives.matcher(value).replaceAll(""));
             }
         }
+    }
+
+    private static boolean isInsideRawTextTag(Node node) {
+        for (Node parent = node.getParentNode(); parent != null; parent = parent.getParentNode()) {
+            if (parent.getNodeType() == Node.ELEMENT_NODE
+                    && Constants.rawTextTagSet.contains(parent.getNodeName().toLowerCase())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean removeDisallowedEmpty(Node node){

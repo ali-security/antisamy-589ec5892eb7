@@ -73,7 +73,11 @@ public class ASXHTMLSerializer extends org.apache.xml.serialize.XHTMLSerializer 
 	}
 	
 	private boolean requiresClosingTag(String tagName) {
-        return requireClosingTags.matches(tagName);
+        // Browsers ignore the self-closing syntax on raw text elements (e.g. <textarea />), so
+        // the content after them would be parsed as their text, which allows mutation XSS
+        // through preserved comments. Those elements are always closed with an end tag.
+        return requireClosingTags.matches(tagName)
+                || (tagName != null && Constants.rawTextTagSet.contains(tagName.toLowerCase(Locale.ENGLISH)));
 	}
 
 	private boolean isAllowedEmptyTag(String tagName) {
