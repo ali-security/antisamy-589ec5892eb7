@@ -107,12 +107,13 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
 			// we record the style element's text content
 			// to filter it later
 			cssContent.append(text.ch, text.offset, text.length);
+		} else if ( inCdata ) {
+			// browsers do not read a CDATA section in HTML content as text, so
+			// it is removed along with its content
+			String encoded = HTMLEntityEncoder.htmlEntityEncode(text.toString());
+            addError(ErrorMessageUtil.ERROR_CDATA_FOUND, new Object[]{encoded});
 		} else {
 			// pass through all character content.
-			if ( inCdata ) {
-				String encoded = HTMLEntityEncoder.htmlEntityEncode(text.toString());
-                addError(ErrorMessageUtil.ERROR_CDATA_FOUND, new Object[]{encoded});
-			}
 			super.characters(text, augs);
 		}
 	}
@@ -130,6 +131,8 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
 			// PRESERVE_COMMENTS setting.
 			if (value != null) {
                 value = conditionalDirectives.matcher(value).replaceAll("");
+				// Keep only what browsers also read as the comment's text.
+				value = AbstractAntiSamyScanner.truncateAtCommentEnd(value);
 				super.comment(new XMLString(value.toCharArray(), 0, value.length()), augs);
 			}
 		}

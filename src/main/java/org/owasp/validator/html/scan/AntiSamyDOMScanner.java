@@ -716,8 +716,8 @@ public class AntiSamyDOMScanner extends AbstractAntiSamyScanner {
 
     private void stripCData(Node node) {
         addError(ErrorMessageUtil.ERROR_CDATA_FOUND, new Object[]{HTMLEntityEncoder.htmlEntityEncode(node.getTextContent())});
-        Node text = document.createTextNode(node.getTextContent());
-        node.getParentNode().insertBefore(text, node);
+        // Browsers do not read a CDATA section in HTML content as text, so it is
+        // removed along with its content.
         node.getParentNode().removeChild(node);
     }
 
@@ -731,7 +731,9 @@ public class AntiSamyDOMScanner extends AbstractAntiSamyScanner {
             // Strip conditional directives regardless of the
             // PRESERVE_COMMENTS setting.
             if (value != null) {
-                ((Comment) node).setData(conditionalDirectives.matcher(value).replaceAll(""));
+                value = conditionalDirectives.matcher(value).replaceAll("");
+                // Keep only what browsers also read as the comment's text.
+                ((Comment) node).setData(truncateAtCommentEnd(value));
             }
         }
     }

@@ -26,6 +26,8 @@ package org.owasp.validator.html.scan;
 
 import java.io.Writer;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.apache.xml.serialize.OutputFormat;
 import org.owasp.validator.html.*;
@@ -41,6 +43,13 @@ public abstract class AbstractAntiSamyScanner {
 
     protected boolean isNofollowAnchors = false;
     protected boolean isValidateParamAsEmbed = false;
+
+    /*
+     * Browsers end a comment at "-->" and "--!>", or right away when its text starts with ">" or
+     * "->". The parser only ends a comment at "-->", so markup it kept as comment text would be
+     * rendered by browsers once the comment is preserved (mutation XSS, CVE-2024-23635).
+     */
+    private static final Pattern commentEnd = Pattern.compile("^-?>|--!?>");
 
     public abstract CleanResults scan(String html) throws ScanException;
 
@@ -65,6 +74,18 @@ public abstract class AbstractAntiSamyScanner {
 
     protected void addError(String errorKey, Object[] objs) {
         errorMessages.add(ErrorMessageUtil.getMessage(messages, errorKey, objs));
+    }
+
+    /**
+     * Returns the text of a comment to preserve up to the point where browsers would end the
+     * comment, so that none of its content can be rendered as markup.
+     *
+     * @param text The text of the comment.
+     * @return The text before the first sequence that ends a comment in browsers.
+     */
+    static String truncateAtCommentEnd(String text) {
+        Matcher matcher = commentEnd.matcher(text);
+        return matcher.find() ? text.substring(0, matcher.start()) : text;
     }
     
     

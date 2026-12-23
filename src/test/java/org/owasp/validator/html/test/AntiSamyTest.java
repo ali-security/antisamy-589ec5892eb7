@@ -30,6 +30,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThat;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.hamcrest.CoreMatchers.both;
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.not;
@@ -790,8 +791,8 @@ public class AntiSamyTest {
         assertTrue(crd.getErrorMessages().size() > 0);
         assertTrue(crs.getErrorMessages().size() > 0);
 
-        assertTrue(crSax.contains("&lt;script") && !crDom.contains("<script"));
-        assertTrue(crDom.contains("&lt;script") && !crDom.contains("<script"));
+        assertThat(crDom, both(not(containsString("script"))).and(not(containsString("alert"))));
+        assertThat(crSax, both(not(containsString("script"))).and(not(containsString("alert"))));
     }
 
     @Test
@@ -1489,5 +1490,71 @@ static final String test33 = "<html>\n"
         input = "<p>text<!-- comment --></p><textarea>text</textarea>";
         assertThat(as.scan(input, revised, AntiSamy.DOM).getCleanHTML(), containsString("<!-- comment -->"));
         assertThat(as.scan(input, revised, AntiSamy.SAX).getCleanHTML(), containsString("<!-- comment -->"));
+    }
+
+    @Test
+    public void testBangCommentsWhenPreservingComments() throws ScanException, PolicyException {
+        // Concern is that when preserving comments, certain endings of comments would be
+        // misinterpreted.
+        TestPolicy revised = policy.cloneWithDirective(Policy.PRESERVE_COMMENTS, "true");
+        assertThat(as.scan("<!--<div/>--!><img src=x onerror=mxss(1)> <li>--></p>", revised, AntiSamy.DOM).getCleanHTML(),
+                not(containsString("mxss")));
+        assertThat(as.scan("<!--<div/>--!><img src=x onerror=mxss(1)> <li>--></p>", revised, AntiSamy.SAX).getCleanHTML(),
+                not(containsString("mxss")));
+        assertThat(as.scan("<!--<div/>--><img src=x onerror=mxss(1)> <li>--></p><input/>", revised, AntiSamy.DOM).getCleanHTML(),
+                not(containsString("mxss")));
+        assertThat(as.scan("<!--<div/>--><img src=x onerror=mxss(1)> <li>--></p><input/>", revised, AntiSamy.SAX).getCleanHTML(),
+                not(containsString("mxss")));
+    }
+
+    @Test
+    public void testCommentsEndedEarlyByBrowsersWhenPreservingComments() throws ScanException, PolicyException {
+        // Browsers end a comment at "--!>", and right away when its text starts with ">" or "->", so the
+        // markup the parser kept inside such a preserved comment would be rendered (mutation XSS).
+        String[] payloads = {
+            "<p>text<!--a--!><img src=x onerror=mxss(1)>--></p>",
+            "<p>text<!--<!--!><img src=x onerror=mxss(1)>--></p>",
+            "<p>text<!--><img src=x onerror=mxss(1)>--></p>",
+            "<p>text<!---><img src=x onerror=mxss(1)>--></p>",
+            "<p>text<!---<![endif]>-><img src=x onerror=mxss(1)>--></p>",
+            "<p>text<!--[if IE]>--!<![endif]>><img src=x onerror=mxss(1)>--></p>",
+            "<!--><img src=x onerror=mxss(1)>-->",
+            "<!---><img src=x onerror=mxss(1)>-->",
+            "<!--[if IE]>--!<![endif]>><img src=x onerror=mxss(1)>-->"
+        };
+
+        TestPolicy revised = policy.cloneWithDirective(Policy.PRESERVE_COMMENTS, "true");
+        for (String payload : payloads) {
+            assertThat(as.scan(payload, revised, AntiSamy.DOM).getCleanHTML(), not(containsString("mxss")));
+            assertThat(as.scan(payload, revised, AntiSamy.SAX).getCleanHTML(), not(containsString("mxss")));
+        }
+
+        // The part of the comment that browsers also read as a comment is still preserved.
+        String input = "<p>text<!--a--!><img src=x onerror=mxss(1)>--></p>";
+        assertThat(as.scan(input, revised, AntiSamy.DOM).getCleanHTML(), containsString("<!--a-->"));
+        assertThat(as.scan(input, revised, AntiSamy.SAX).getCleanHTML(), containsString("<!--a-->"));
+    }
+
+    @Test
+    public void testMalformedTagNamesWhenPreservingComments() throws ScanException, PolicyException {
+        // Tag names broken by a "<" must not let the rest of the input reach the output as an
+        // executable element, with or without preserving comments.
+        String[] payloads = {
+            "<select<style/>k<input<</>input/onfocus=alert(1)>",
+            "<select<style/>W<xmp<script>alert(1)</script>"
+        };
+        Pattern executable = Pattern.compile("<script|<[^<>]*[\\s/]on", Pattern.CASE_INSENSITIVE);
+
+        TestPolicy revised = policy.cloneWithDirective(Policy.PRESERVE_COMMENTS, "true");
+        TestPolicy revisedWithXmp = revised.addTagRule(new Tag("xmp", Collections.<String, Attribute>emptyMap(), Policy.ACTION_VALIDATE));
+
+        for (Policy p : new Policy[] {policy, revised, revisedWithXmp}) {
+            for (String payload : payloads) {
+                String dom = as.scan(payload, p, AntiSamy.DOM).getCleanHTML();
+                String sax = as.scan(payload, p, AntiSamy.SAX).getCleanHTML();
+                assertFalse(dom, executable.matcher(dom).find());
+                assertFalse(sax, executable.matcher(sax).find());
+            }
+        }
     }
 }
